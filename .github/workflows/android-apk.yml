@@ -10,9 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  # --------------------------------------------------------------------
-  # Job 1: Debug APK (fully independent — always uploads when it passes)
-  # --------------------------------------------------------------------
   build-debug-apk:
     name: Build ManaForm Debug APK
     runs-on: ubuntu-latest
@@ -100,21 +97,11 @@ jobs:
           fi
           echo "All required Android project files are present."
 
-      - name: Configure Firebase google-services.json
-        env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+      - name: Verify Firebase configuration
         run: |
           set -euo pipefail
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "Writing app/google-services.json from GitHub Actions secret."
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > app/google-services.json
-          elif [ -f "app/google-services.json" ]; then
-            echo "Using app/google-services.json present in the repository."
-          else
-            echo "::warning::app/google-services.json was not found. The build will still compile, but Firebase runtime features and Admin Google Sign-In require app/google-services.json (or GOOGLE_SERVICES_JSON_BASE64 secret)."
-          fi
-
           if [ -f "app/google-services.json" ]; then
+            echo "Using app/google-services.json present in the repository."
             python3 - <<'PY'
           import json, sys
           expected_pkg = "com.aistudio.manaform.kxrqvn"
@@ -143,6 +130,8 @@ jobs:
           if not has_web_oauth:
               print("::warning::No OAuth web client (client_type: 3) found in app/google-services.json; Google Sign-In will not have default_web_client_id at runtime.")
           PY
+          else
+            echo "::warning::app/google-services.json was not found. The build will still compile, but Firebase runtime features and Google Sign-In require app/google-services.json."
           fi
 
           if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
@@ -152,20 +141,22 @@ jobs:
 
       - name: Prepare debug keystore (required by debugConfig in app/build.gradle.kts)
         id: prepare_debug_keystore
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Restoring debug.keystore from GitHub Actions secret."
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > debug.keystore
-            echo "created_debug_keystore=true" >> "$GITHUB_OUTPUT"
-          elif [ -f "debug.keystore" ]; then
+          if [ -f "debug.keystore" ]; then
             echo "Using existing debug.keystore."
             echo "created_debug_keystore=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Generating ephemeral Android debug keystore for CI signing..."
-            keytool -genkeypair \
+            KEYTOOL_BIN="${JAVA_HOME:-}/bin/keytool"
+            if [ ! -x "$KEYTOOL_BIN" ]; then
+              KEYTOOL_BIN="$(command -v keytool || true)"
+            fi
+            if [ -z "$KEYTOOL_BIN" ]; then
+              echo "::error::keytool could not be found in the configured Java installation."
+              exit 1
+            fi
+            echo "Generating temporary Android debug keystore for CI signing..."
+            "$KEYTOOL_BIN" -genkeypair \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -182,8 +173,6 @@ jobs:
 
       - name: Build Debug APK
         id: build_debug
-        env:
-          MANAFORM_API_BASE_URL: ${{ secrets.MANAFORM_API_BASE_URL }}
         run: |
           set -euo pipefail
           if ! ./gradlew :app:assembleDebug --stacktrace; then
@@ -196,8 +185,8 @@ jobs:
         run: |
           set -euo pipefail
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "::error::Expected Debug APK not found at $APK_PATH"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::Expected non-empty Debug APK not found at $APK_PATH"
             find app/build/outputs -maxdepth 4 -type f 2>/dev/null || true
             exit 1
           fi
@@ -205,11 +194,11 @@ jobs:
           echo "Verified Debug APK: $APK_PATH ($APK_SIZE)"
           echo "size=$APK_SIZE" >> "$GITHUB_OUTPUT"
 
-      - name: Upload ManaForm Debug APK artifact
+      - name: Upload ManaForm APK artifact
         id: upload_debug
         uses: actions/upload-artifact@v4
         with:
-          name: ManaForm-Debug-APK
+          name: ManaForm-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
@@ -227,6 +216,8 @@ jobs:
       - name: Write Debug APK summary
         if: always()
         env:
+          BUILD_DEBUG_OUTCOME: ${{ steps.build_debug.outcome }}
+          VERIFY_DEBUG_OUTCOME: ${{ steps.verify_debug.outcome }}
           UPLOAD_DEBUG_OUTCOME: ${{ steps.upload_debug.outcome }}
           DEBUG_SIZE: ${{ steps.verify_debug.outputs.size }}
         run: |
@@ -235,498 +226,16 @@ jobs:
             echo "### ManaForm Debug APK"
             if [ "$UPLOAD_DEBUG_OUTCOME" = "success" ]; then
               echo "- **Status:** Succeeded"
-              echo "- **Artifact:** \`ManaForm-Debug-APK\`"
+              echo "- **Artifact:** \`ManaForm-APK\`"
               echo "- **File:** \`app/build/outputs/apk/debug/app-debug.apk\` (${DEBUG_SIZE:-n/a})"
+            elif [ "$BUILD_DEBUG_OUTCOME" != "success" ]; then
+              echo "- **Status:** Failed (Gradle \`:app:assembleDebug\`)"
+              echo "- Check the **Build Debug APK** step log above for the exact error."
+            elif [ "$VERIFY_DEBUG_OUTCOME" != "success" ]; then
+              echo "- **Status:** Failed (APK verification)"
+              echo "- Expected \`app/build/outputs/apk/debug/app-debug.apk\` was missing or empty."
             else
-              echo "- **Status:** Failed"
-              echo "- Check the failing step log above for the exact error."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # --------------------------------------------------------------------
-  # Job 2: Signed Release APK (auto-generates & persists key ONCE when
-  #        0/4 secrets exist + REPO_SECRETS_TOKEN is set; always reuses
-  #        the same permanent keystore on every subsequent run)
-  # --------------------------------------------------------------------
-  build-release-apk:
-    name: Build ManaForm Release APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    concurrency:
-      group: manaform-release-signing-${{ github.repository }}
-      cancel-in-progress: false
-
-    env:
-      GRADLE_OPTS: -Dorg.gradle.daemon=false
-
-    steps:
-      - name: Check release signing configuration
-        id: check_release_secrets
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          REPO_SECRETS_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
-        run: |
-          set -euo pipefail
-          present_count=0
-          missing=""
-
-          check_secret() {
-            local name="$1"
-            local value="$2"
-            local trimmed
-            trimmed="$(printf '%s' "$value" | tr -d '[:space:]')"
-            if [ -n "$trimmed" ]; then
-              echo "  [PRESENT] $name"
-              present_count=$((present_count + 1))
-            else
-              echo "  [MISSING] $name"
-              missing="${missing} ${name}"
-            fi
-          }
-
-          echo "Checking permanent release signing secrets:"
-          check_secret "ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_BASE64"
-          check_secret "KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD"
-          check_secret "KEY_ALIAS" "$KEY_ALIAS"
-          check_secret "KEY_PASSWORD" "$KEY_PASSWORD"
-          missing="${missing# }"
-
-          if [ "$present_count" -eq 4 ]; then
-            echo "All four permanent release signing secrets are present. Will reuse existing keystore."
-            echo "mode=existing" >> "$GITHUB_OUTPUT"
-            echo "missing=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$present_count" -gt 0 ]; then
-            echo "mode=partial_error" >> "$GITHUB_OUTPUT"
-            echo "missing=$missing" >> "$GITHUB_OUTPUT"
-            echo "::error::Partial release signing configuration detected ($present_count/4 present). Missing: $missing. Refusing to generate a new keystore to avoid overwriting your existing signing identity."
-            exit 1
-          fi
-
-          # 0/4 signing secrets are present in this job context.
-          TOKEN_TRIMMED="$(printf '%s' "$REPO_SECRETS_TOKEN" | tr -d '[:space:]')"
-          if [ -z "$TOKEN_TRIMMED" ]; then
-            echo "  [MISSING] REPO_SECRETS_TOKEN (required only once for automated keystore creation)"
-            echo "mode=unconfigured" >> "$GITHUB_OUTPUT"
-            echo "missing=$missing" >> "$GITHUB_OUTPUT"
-            echo "::error::Release APK build cannot run: all 4 release signing secrets are missing ($missing) and one-time bootstrap secret REPO_SECRETS_TOKEN is not set. Add REPO_SECRETS_TOKEN as a Repository secret (fine-grained token with Secrets: Read and write on ${GITHUB_REPOSITORY}) and re-run this workflow — GitHub Actions will generate and save your permanent keystore automatically."
-            exit 1
-          fi
-
-          echo "  [PRESENT] REPO_SECRETS_TOKEN"
-          echo "Verifying via GitHub REST API that no signing secrets already exist on ${GITHUB_REPOSITORY}..."
-          if ! API_NAMES="$(GH_TOKEN="$REPO_SECRETS_TOKEN" gh api "repos/${GITHUB_REPOSITORY}/actions/secrets" --paginate --jq '.secrets[].name' 2>&1)"; then
-            echo "mode=token_error" >> "$GITHUB_OUTPUT"
-            echo "missing=$missing" >> "$GITHUB_OUTPUT"
-            echo "::error::REPO_SECRETS_TOKEN cannot access GitHub Actions secrets on ${GITHUB_REPOSITORY}. Ensure it is a fine-grained PAT scoped to ${GITHUB_REPOSITORY} with Repository permissions -> Secrets -> Read and write, and is not expired."
-            exit 1
-          fi
-
-          api_existing=""
-          for name in ANDROID_KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if printf '%s\n' "$API_NAMES" | grep -qx "$name"; then
-              api_existing="${api_existing} ${name}"
-            fi
-          done
-          api_existing="${api_existing# }"
-
-          if [ -n "$api_existing" ]; then
-            echo "mode=api_conflict" >> "$GITHUB_OUTPUT"
-            echo "missing=$missing" >> "$GITHUB_OUTPUT"
-            echo "::error::GitHub API reports existing signing secret(s) (${api_existing}) even though they were not injected into this job. Refusing to generate or overwrite your release keystore. Ensure you are running from a trusted branch/event (not a forked PR) and that secrets are Repository secrets."
-            exit 1
-          fi
-
-          echo "Confirmed 0/4 signing secrets exist on ${GITHUB_REPOSITORY}. First-time automated keystore bootstrap will run."
-          echo "mode=bootstrap" >> "$GITHUB_OUTPUT"
-          echo "missing=" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21 (Temurin)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: ""
-
-      - name: Accept Android SDK licenses and install required packages
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          if [ -z "$SDK_ROOT" ] || ! command -v sdkmanager >/dev/null 2>&1; then
-            echo "::error::Android SDK or sdkmanager is not available. ANDROID_SDK_ROOT='${ANDROID_SDK_ROOT:-}' ANDROID_HOME='${ANDROID_HOME:-}'"
-            exit 1
-          fi
-
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT"
-          echo "ANDROID_HOME=${ANDROID_HOME:-}"
-          java -version
-          sdkmanager --version
-
-          set +e
-          set +o pipefail
-          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses
-          LICENSE_RC=${PIPESTATUS[1]}
-          set -e
-          set -o pipefail
-          if [ "$LICENSE_RC" -ne 0 ]; then
-            echo "::error::sdkmanager --licenses failed with exit code $LICENSE_RC."
-            exit "$LICENSE_RC"
-          fi
-
-          echo "Installing platform-tools, platforms;android-37.0, and build-tools;37.0.0..."
-          if ! sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"; then
-            echo "::warning::Failed to install platforms;android-37.0. Checking available API 37 packages..."
-            sdkmanager --sdk_root="$SDK_ROOT" --list | grep -E "platforms;android-37|build-tools;37" || true
-            echo "::error::Required Android SDK packages (platforms;android-37.0 / build-tools;37.0.0) could not be installed."
-            exit 1
-          fi
-
-          echo "Installed SDK packages for API 37:"
-          ls -la "$SDK_ROOT/platforms/" "$SDK_ROOT/build-tools/"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Verify required project files
-        run: |
-          set -euo pipefail
-          missing=0
-          for path in \
-            "gradlew" \
-            "gradle/wrapper/gradle-wrapper.jar" \
-            "gradle/wrapper/gradle-wrapper.properties" \
-            "settings.gradle.kts" \
-            "build.gradle.kts" \
-            "app/build.gradle.kts" \
-            "app/src/main/AndroidManifest.xml"; do
-            if [ ! -e "$path" ]; then
-              echo "::error::Required project file is missing: $path"
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            exit 1
-          fi
-          echo "All required Android project files are present."
-
-      - name: Configure Firebase google-services.json
-        env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          set -euo pipefail
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "Writing app/google-services.json from GitHub Actions secret."
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > app/google-services.json
-          elif [ -f "app/google-services.json" ]; then
-            echo "Using app/google-services.json present in the repository."
-          else
-            echo "::warning::app/google-services.json was not found. The build will still compile, but Firebase runtime features and Admin Google Sign-In require app/google-services.json (or GOOGLE_SERVICES_JSON_BASE64 secret)."
-          fi
-
-          if [ -f "app/google-services.json" ]; then
-            python3 - <<'PY'
-          import json, sys
-          expected_pkg = "com.aistudio.manaform.kxrqvn"
-          try:
-              with open("app/google-services.json", "r", encoding="utf-8") as f:
-                  data = json.load(f)
-          except Exception as exc:
-              print(f"::error::app/google-services.json is not valid JSON: {exc}")
-              sys.exit(1)
-
-          clients = data.get("client", [])
-          matched = [
-              c for c in clients
-              if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == expected_pkg
-          ]
-          if not matched:
-              print(f"::error::app/google-services.json does not contain a client matching package '{expected_pkg}'.")
-              sys.exit(1)
-
-          has_web_oauth = any(
-              o.get("client_type") == 3
-              for c in matched
-              for o in c.get("oauth_client", [])
-          )
-          print(f"Firebase config check passed: package matched={bool(matched)}, web_oauth_client_present={has_web_oauth}")
-          if not has_web_oauth:
-              print("::warning::No OAuth web client (client_type: 3) found in app/google-services.json; Google Sign-In will not have default_web_client_id at runtime.")
-          PY
-          fi
-
-          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
-            echo "::error::Missing required file: app/src/main/res/values/firebase_applet_config.xml"
-            exit 1
-          fi
-
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
-
-      - name: Prepare or generate permanent release keystore
-        id: prepare_release_keystore
-        env:
-          SIGNING_MODE: ${{ steps.check_release_secrets.outputs.mode }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          REPO_SECRETS_TOKEN: ${{ secrets.REPO_SECRETS_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          RELEASE_KEYSTORE="$RUNNER_TEMP/manaform-release.jks"
-          PASS_FILE="$RUNNER_TEMP/manaform-release-pass"
-          rm -f "$RELEASE_KEYSTORE" "$PASS_FILE"
-
-          if [ "$SIGNING_MODE" = "bootstrap" ]; then
-            echo "First-time setup: generating permanent PKCS12 release keystore (RSA 2048, validity 10,000 days)..."
-            export NEW_KS_PASSWORD
-            NEW_KS_PASSWORD="$(openssl rand -hex 24)"
-            echo "::add-mask::${NEW_KS_PASSWORD}"
-
-            keytool -genkeypair \
-              -keystore "$RELEASE_KEYSTORE" \
-              -storetype PKCS12 \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass:env NEW_KS_PASSWORD \
-              -keypass:env NEW_KS_PASSWORD \
-              -dname "CN=ManaForm,OU=Mobile,O=ManaForm,L=India,S=India,C=IN"
-
-            chmod 600 "$RELEASE_KEYSTORE"
-            printf '%s' "$NEW_KS_PASSWORD" > "$PASS_FILE"
-            chmod 600 "$PASS_FILE"
-
-            KEYSTORE_B64="$(base64 -w 0 "$RELEASE_KEYSTORE")"
-            echo "::add-mask::${KEYSTORE_B64}"
-
-            echo "Saving permanent release signing secrets to GitHub Actions Repository Secrets..."
-            export GH_TOKEN="$REPO_SECRETS_TOKEN"
-            printf '%s' "$KEYSTORE_B64" | gh secret set ANDROID_KEYSTORE_BASE64 --repo "$GITHUB_REPOSITORY"
-            printf '%s' "$NEW_KS_PASSWORD" | gh secret set KEYSTORE_PASSWORD --repo "$GITHUB_REPOSITORY"
-            printf '%s' "upload" | gh secret set KEY_ALIAS --repo "$GITHUB_REPOSITORY"
-            printf '%s' "$NEW_KS_PASSWORD" | gh secret set KEY_PASSWORD --repo "$GITHUB_REPOSITORY"
-
-            echo "Verifying all 4 secrets are permanently stored..."
-            SAVED_NAMES="$(gh api "repos/${GITHUB_REPOSITORY}/actions/secrets" --paginate --jq '.secrets[].name')"
-            unset GH_TOKEN
-            still_missing=""
-            for name in ANDROID_KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-              if ! printf '%s\n' "$SAVED_NAMES" | grep -qx "$name"; then
-                still_missing="${still_missing} ${name}"
-              fi
-            done
-            still_missing="${still_missing# }"
-            if [ -n "$still_missing" ]; then
-              echo "::error::Failed to verify stored signing secret(s) after bootstrap: $still_missing"
-              exit 1
-            fi
-
-            echo "Permanent release keystore created and stored in GitHub Actions Repository Secrets."
-            echo "All future workflow runs will reuse this exact same signing key."
-          elif [ "$SIGNING_MODE" = "existing" ]; then
-            echo "Decoding permanent release keystore from GitHub Actions secrets..."
-            if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RELEASE_KEYSTORE"; then
-              echo "::error::Failed to decode ANDROID_KEYSTORE_BASE64. Ensure the secret contains valid base64 text of your release keystore file."
-              exit 1
-            fi
-            chmod 600 "$RELEASE_KEYSTORE"
-
-            if [ ! -s "$RELEASE_KEYSTORE" ]; then
-              echo "::error::Decoded release keystore is empty."
-              exit 1
-            fi
-
-            if ! keytool -list -keystore "$RELEASE_KEYSTORE" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null 2>&1; then
-              echo "::error::Could not open release keystore with KEYSTORE_PASSWORD or find the configured KEY_ALIAS."
-              exit 1
-            fi
-
-            # app/build.gradle.kts preserves signingConfigs.release with keyAlias = "upload" for AI Studio compatibility.
-            # If a different KEY_ALIAS secret is configured, re-alias only this temporary CI copy.
-            ALIAS_LOWER="$(printf '%s' "$KEY_ALIAS" | tr '[:upper:]' '[:lower:]')"
-            if [ "$ALIAS_LOWER" != "upload" ]; then
-              if keytool -list -keystore "$RELEASE_KEYSTORE" -storepass:env KEYSTORE_PASSWORD -alias upload >/dev/null 2>&1; then
-                echo "::error::Release keystore already contains an 'upload' alias alongside the configured KEY_ALIAS. Set KEY_ALIAS to 'upload' or remove the conflicting alias."
-                exit 1
-              fi
-              echo "Mapping custom KEY_ALIAS onto temporary CI keystore copy for Gradle signingConfigs.release..."
-              if ! keytool -changealias \
-                -alias "$KEY_ALIAS" \
-                -destalias upload \
-                -keystore "$RELEASE_KEYSTORE" \
-                -storepass:env KEYSTORE_PASSWORD \
-                -keypass:env KEY_PASSWORD; then
-                echo "::error::Failed to prepare release signing key alias. Verify KEYSTORE_PASSWORD and KEY_PASSWORD match your keystore."
-                exit 1
-              fi
-            fi
-
-            echo "Existing permanent release keystore decoded and verified."
-          else
-            echo "::error::Unexpected signing mode '${SIGNING_MODE}'."
-            exit 1
-          fi
-
-          echo "keystore_path=$RELEASE_KEYSTORE" >> "$GITHUB_OUTPUT"
-
-      - name: Build Release APK
-        id: build_release
-        env:
-          SIGNING_MODE: ${{ steps.check_release_secrets.outputs.mode }}
-          KEYSTORE_PATH: ${{ steps.prepare_release_keystore.outputs.keystore_path }}
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          MANAFORM_API_BASE_URL: ${{ secrets.MANAFORM_API_BASE_URL }}
-        run: |
-          set -euo pipefail
-          if [ "$SIGNING_MODE" = "bootstrap" ]; then
-            PASS_FILE="$RUNNER_TEMP/manaform-release-pass"
-            if [ ! -s "$PASS_FILE" ]; then
-              echo "::error::Temporary bootstrap password file is missing."
-              exit 1
-            fi
-            BOOT_PASS="$(cat "$PASS_FILE")"
-            echo "::add-mask::${BOOT_PASS}"
-            export STORE_PASSWORD="$BOOT_PASS"
-            export KEY_PASSWORD="$BOOT_PASS"
-          fi
-
-          if ! ./gradlew :app:assembleRelease --stacktrace; then
-            echo "::error::Gradle failed to build :app:assembleRelease. Check the compiler, signing, or dependency error above."
-            exit 1
-          fi
-
-      - name: Verify generated Release APK and signature
-        id: verify_release
-        run: |
-          set -euo pipefail
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "::error::Expected signed Release APK not found at $APK_PATH"
-            find app/build/outputs -maxdepth 4 -type f 2>/dev/null || true
-            exit 1
-          fi
-
-          APK_SIZE="$(du -h "$APK_PATH" | cut -f1)"
-          echo "Found Release APK: $APK_PATH ($APK_SIZE)"
-
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          APKSIGNER="$SDK_ROOT/build-tools/37.0.0/apksigner"
-          if [ ! -x "$APKSIGNER" ]; then
-            APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          fi
-          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
-            echo "::error::apksigner not found under '$SDK_ROOT/build-tools'."
-            exit 1
-          fi
-
-          VERIFY_OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
-          echo "$VERIFY_OUTPUT" | grep -E "Verifies|Verified using|certificate DN|certificate SHA-256|certificate SHA-1" || echo "$VERIFY_OUTPUT"
-
-          if echo "$VERIFY_OUTPUT" | grep -qi "CN=Android Debug"; then
-            echo "::error::Release APK appears to be signed with a debug certificate instead of a release keystore."
-            exit 1
-          fi
-
-          CERT_SHA256="$(echo "$VERIFY_OUTPUT" | grep -m1 "certificate SHA-256 digest:" | sed 's/.*digest:[[:space:]]*//' || true)"
-          CERT_SHA1="$(echo "$VERIFY_OUTPUT" | grep -m1 "certificate SHA-1 digest:" | sed 's/.*digest:[[:space:]]*//' || true)"
-
-          echo "Release APK signature verified successfully."
-          echo "size=$APK_SIZE" >> "$GITHUB_OUTPUT"
-          echo "sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
-          echo "sha1=$CERT_SHA1" >> "$GITHUB_OUTPUT"
-
-      - name: Upload ManaForm Release APK artifact
-        id: upload_release
-        uses: actions/upload-artifact@v4
-        with:
-          name: ManaForm-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Clean up temporary release signing files
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/manaform-release.jks" "$RUNNER_TEMP/manaform-release-pass"
-          echo "Temporary release signing files removed."
-
-      - name: Write Release APK summary
-        if: always()
-        env:
-          CHECK_SECRETS_OUTCOME: ${{ steps.check_release_secrets.outcome }}
-          SIGNING_MODE: ${{ steps.check_release_secrets.outputs.mode }}
-          MISSING_SECRETS: ${{ steps.check_release_secrets.outputs.missing }}
-          PREP_RELEASE_OUTCOME: ${{ steps.prepare_release_keystore.outcome }}
-          BUILD_RELEASE_OUTCOME: ${{ steps.build_release.outcome }}
-          VERIFY_RELEASE_OUTCOME: ${{ steps.verify_release.outcome }}
-          UPLOAD_RELEASE_OUTCOME: ${{ steps.upload_release.outcome }}
-          RELEASE_SIZE: ${{ steps.verify_release.outputs.size }}
-          CERT_SHA256: ${{ steps.verify_release.outputs.sha256 }}
-          CERT_SHA1: ${{ steps.verify_release.outputs.sha1 }}
-        run: |
-          set -euo pipefail
-          {
-            echo "### ManaForm Release APK"
-            if [ "$CHECK_SECRETS_OUTCOME" != "success" ]; then
-              echo "- **Status:** Failed (${SIGNING_MODE:-configuration error})"
-              if [ "$SIGNING_MODE" = "unconfigured" ]; then
-                echo "- **Missing signing secrets:** \`${MISSING_SECRETS}\`"
-                echo "- **One-time phone setup (no laptop or terminal needed):**"
-                echo "  1. Open GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**."
-                echo "  2. Select **Only select repositories → ${GITHUB_REPOSITORY}**."
-                echo "  3. Under **Repository permissions**, set **Secrets** to **Read and write**."
-                echo "  4. Copy the token and add it as a **Repository secret** named \`REPO_SECRETS_TOKEN\` under **${GITHUB_REPOSITORY} → Settings → Secrets and variables → Actions**."
-                echo "  5. Tap **Run workflow** again — GitHub Actions will automatically generate your permanent keystore, save all 4 signing secrets, and build \`ManaForm-Release-APK\`."
-              elif [ "$SIGNING_MODE" = "partial_error" ]; then
-                echo "- **Missing secret(s):** \`${MISSING_SECRETS}\`"
-                echo "- Refused to regenerate because part of your signing configuration already exists."
-              elif [ "$SIGNING_MODE" = "token_error" ]; then
-                echo "- \`REPO_SECRETS_TOKEN\` could not read/write Actions secrets on \`${GITHUB_REPOSITORY}\`. Verify its repository scope, **Secrets: Read and write** permission, and expiration."
-              elif [ "$SIGNING_MODE" = "api_conflict" ]; then
-                echo "- Existing signing secret(s) detected via GitHub API but not exposed to this run. Refusing to overwrite."
-              fi
-            elif [ "$PREP_RELEASE_OUTCOME" != "success" ]; then
-              echo "- **Status:** Failed (release keystore preparation/setup)"
-              echo "- Check the **Prepare or generate permanent release keystore** step log."
-            elif [ "$BUILD_RELEASE_OUTCOME" != "success" ]; then
-              echo "- **Status:** Failed (Gradle \`:app:assembleRelease\` build)"
-              echo "- Check the **Build Release APK** step log."
-            elif [ "$VERIFY_RELEASE_OUTCOME" != "success" ]; then
-              echo "- **Status:** Failed (APK signature verification)"
-              echo "- Check the **Verify generated Release APK and signature** step log."
-            elif [ "$UPLOAD_RELEASE_OUTCOME" != "success" ]; then
               echo "- **Status:** Failed (artifact upload)"
-              echo "- Check the **Upload ManaForm Release APK artifact** step log."
-            else
-              echo "- **Status:** Succeeded (signed & verified)"
-              echo "- **Artifact:** \`ManaForm-Release-APK\`"
-              echo "- **File:** \`app/build/outputs/apk/release/app-release.apk\` (${RELEASE_SIZE:-n/a})"
-              if [ "$SIGNING_MODE" = "bootstrap" ]; then
-                echo "- **First-time key setup:** Completed! All 4 signing secrets are now permanently saved in Repository Secrets and will be reused on every future run."
-                echo "- **Optional security hardening:** You may now delete the one-time \`REPO_SECRETS_TOKEN\` secret — it is no longer needed for future builds."
-              else
-                echo "- **Signing key:** Reused existing permanent keystore from Repository Secrets."
-              fi
-              if [ -n "$CERT_SHA1" ] || [ -n "$CERT_SHA256" ]; then
-                echo "- **Release certificate fingerprints (add to Firebase Console for Admin Google Sign-In):**"
-                [ -n "$CERT_SHA1" ] && echo "  - SHA-1: \`$CERT_SHA1\`"
-                [ -n "$CERT_SHA256" ] && echo "  - SHA-256: \`$CERT_SHA256\`"
-              fi
+              echo "- Check the **Upload ManaForm APK artifact** step log above for the exact error."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
