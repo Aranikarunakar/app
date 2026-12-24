@@ -1,0 +1,499 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'aranikarunakar02@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidLanguage(lang) {
+      return lang in ['en', 'te', 'hi', 'ta', 'kn', 'ml', 'mr', 'bn', 'gu', 'pa', 'or', 'ur'];
+    }
+
+    function isValidFarmerProfile(data, farmerId) {
+      return data.farmerId is string && data.farmerId == farmerId &&
+             data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 100 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 20 &&
+             data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 8 &&
+             data.state is string && data.state.size() >= 2 && data.state.size() <= 100 &&
+             data.district is string && data.district.size() >= 2 && data.district.size() <= 100 &&
+             isValidLanguage(data.preferredLanguage) &&
+             (!('accountStatus' in data) || data.accountStatus in ['active', 'suspended']) &&
+             isValidTimestamp(data.registrationDate) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 20)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('village' in data) || (data.village is string && data.village.size() <= 120)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 100)) &&
+             (!('district' in data) || (data.district is string && data.district.size() <= 100)) &&
+             isValidLanguage(data.preferredLanguage) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.notifyIrrigation is bool &&
+             data.notifyFertilizer is bool &&
+             data.notifyDiseaseAlerts is bool &&
+             data.notifyWeather is bool &&
+             data.notifyMarket is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDiseaseScan(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 100 &&
+             data.diseaseName is string && data.diseaseName.size() >= 1 && data.diseaseName.size() <= 160 &&
+             data.confidencePercent is number && data.confidencePercent >= 0 && data.confidencePercent <= 100 &&
+             data.healthy is bool &&
+             data.uncertain is bool &&
+             data.explanation is string && data.explanation.size() <= 3000 &&
+             data.symptoms is string && data.symptoms.size() <= 2500 &&
+             data.causes is string && data.causes.size() <= 2000 &&
+             data.prevention is string && data.prevention.size() <= 2500 &&
+             data.organicRemedies is string && data.organicRemedies.size() <= 2500 &&
+             data.chemicalGuidance is string && data.chemicalGuidance.size() <= 2500 &&
+             data.recoverySteps is string && data.recoverySteps.size() <= 2500 &&
+             isValidLanguage(data.language) &&
+             data.modelSource is string && data.modelSource.size() >= 1 && data.modelSource.size() <= 100 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidProfitRecord(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 100 &&
+             data.fieldSize is number && data.fieldSize > 0 && data.fieldSize <= 100000 &&
+             data.areaUnit in ['acres', 'hectares', 'cents'] &&
+             data.seedsCost is number && data.seedsCost >= 0 && data.seedsCost <= 100000000 &&
+             data.fertilizerCost is number && data.fertilizerCost >= 0 && data.fertilizerCost <= 100000000 &&
+             data.pesticideCost is number && data.pesticideCost >= 0 && data.pesticideCost <= 100000000 &&
+             data.labourCost is number && data.labourCost >= 0 && data.labourCost <= 100000000 &&
+             data.irrigationCost is number && data.irrigationCost >= 0 && data.irrigationCost <= 100000000 &&
+             data.transportationCost is number && data.transportationCost >= 0 && data.transportationCost <= 100000000 &&
+             data.otherCost is number && data.otherCost >= 0 && data.otherCost <= 100000000 &&
+             data.expectedProduction is number && data.expectedProduction >= 0 && data.expectedProduction <= 10000000 &&
+             data.expectedPrice is number && data.expectedPrice >= 0 && data.expectedPrice <= 10000000 &&
+             data.totalExpenses is number && data.totalExpenses >= 0 && data.totalExpenses <= 1000000000 &&
+             data.expectedRevenue is number && data.expectedRevenue >= 0 && data.expectedRevenue <= 10000000000 &&
+             data.expectedProfit is number && data.expectedProfit >= -1000000000 && data.expectedProfit <= 10000000000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCropReminder(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 100 &&
+             data.stageTitle is string && data.stageTitle.size() >= 1 && data.stageTitle.size() <= 120 &&
+             data.activityTitle is string && data.activityTitle.size() >= 1 && data.activityTitle.size() <= 200 &&
+             data.dueDateIso is string && data.dueDateIso.size() >= 8 && data.dueDateIso.size() <= 30 &&
+             data.category in ['irrigation', 'fertilizer', 'disease', 'harvest', 'general'] &&
+             data.completed is bool &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 600)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, ownerId) {
+      return data.userId is string && data.userId == ownerId &&
+             data.sender in ['user', 'model'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 8000 &&
+             isValidLanguage(data.language) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDiseaseAlert(data) {
+      return data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 100 &&
+             data.diseaseName is string && data.diseaseName.size() >= 1 && data.diseaseName.size() <= 160 &&
+             data.locationLabel is string && data.locationLabel.size() >= 1 && data.locationLabel.size() <= 160 &&
+             data.alertDateIso is string && data.alertDateIso.size() >= 8 && data.alertDateIso.size() <= 30 &&
+             data.guidance is string && data.guidance.size() >= 1 && data.guidance.size() <= 2000 &&
+             data.severity in ['low', 'moderate', 'high'] &&
+             data.verified is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMarketPrice(data) {
+      return data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 100 &&
+             data.marketName is string && data.marketName.size() >= 1 && data.marketName.size() <= 160 &&
+             data.marketLocation is string && data.marketLocation.size() >= 1 && data.marketLocation.size() <= 160 &&
+             data.pricePerUnit is number && data.pricePerUnit > 0 && data.pricePerUnit <= 10000000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
+             data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 160 &&
+             data.priceDateIso is string && data.priceDateIso.size() >= 8 && data.priceDateIso.size() <= 30 &&
+             data.trend in ['up', 'stable', 'down'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTrainingJob(data) {
+      return data.datasetName is string && data.datasetName.size() >= 1 && data.datasetName.size() <= 200 &&
+             (!('datasetId' in data) || (data.datasetId is string && data.datasetId.size() <= 128)) &&
+             data.architecture in ['MobileNetV3Large', 'MobileNetV3Small', 'EfficientNetB0', 'ResNet50V2', 'Custom'] &&
+             data.epochs is int && data.epochs >= 1 && data.epochs <= 200 &&
+             data.batchSize is int && data.batchSize >= 4 && data.batchSize <= 256 &&
+             data.imageSize is int && data.imageSize >= 96 && data.imageSize <= 512 &&
+             data.learningRate is number && data.learningRate > 0 && data.learningRate <= 1.0 &&
+             data.validationSplit is number && data.validationSplit >= 0.05 && data.validationSplit <= 0.45 &&
+             data.status in ['QUEUED', 'VALIDATING', 'PREPARING', 'TRAINING', 'EVALUATING', 'EXPORTING', 'UPLOADING', 'COMPLETED', 'FAILED', 'CANCELLED'] &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('accuracy' in data) || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 1)) &&
+             (!('precision' in data) || (data.precision is number && data.precision >= 0 && data.precision <= 1)) &&
+             (!('recall' in data) || (data.recall is number && data.recall >= 0 && data.recall <= 1)) &&
+             (!('f1Score' in data) || (data.f1Score is number && data.f1Score >= 0 && data.f1Score <= 1)) &&
+             (!('trainLoss' in data) || (data.trainLoss is number && data.trainLoss >= 0 && data.trainLoss <= 1000)) &&
+             (!('valLoss' in data) || (data.valLoss is number && data.valLoss >= 0 && data.valLoss <= 1000)) &&
+             (!('confusionMatrixJson' in data) || (data.confusionMatrixJson is string && data.confusionMatrixJson.size() <= 20000)) &&
+             (!('modelVersionTag' in data) || (data.modelVersionTag is string && data.modelVersionTag.size() <= 100)) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDatasetRecord(data) {
+      return data.datasetId is string && data.datasetId.size() >= 1 && data.datasetId.size() <= 128 &&
+             data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 200 &&
+             data.versionTag is string && data.versionTag.size() >= 1 && data.versionTag.size() <= 60 &&
+             data.status in ['VALIDATED_LOCAL', 'UPLOADING', 'UPLOADED', 'PROCESSING', 'READY', 'REJECTED'] &&
+             data.totalImages is int && data.totalImages >= 0 &&
+             data.corruptedCount is int && data.corruptedCount >= 0 &&
+             data.duplicateCount is int && data.duplicateCount >= 0 &&
+             data.unsupportedCount is int && data.unsupportedCount >= 0 &&
+             data.classCount is int && data.classCount >= 0 &&
+             data.classCountsJson is string && data.classCountsJson.size() <= 20000 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+             data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 &&
+             (!('gcsPath' in data) || (data.gcsPath is string && data.gcsPath.size() <= 400)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCropCatalogEntry(data) {
+      return data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 100 &&
+             data.diseaseName is string && data.diseaseName.size() >= 1 && data.diseaseName.size() <= 160 &&
+             data.explanationEn is string && data.explanationEn.size() <= 3000 &&
+             data.explanationTe is string && data.explanationTe.size() <= 3000 &&
+             data.organicRemedies is string && data.organicRemedies.size() <= 3000 &&
+             data.chemicalGuidance is string && data.chemicalGuidance.size() <= 3000 &&
+             data.recommendations is string && data.recommendations.size() <= 3000 &&
+             data.enabled is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminActivityLog(data) {
+      return data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 80 &&
+             data.targetId is string && data.targetId.size() <= 160 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+             data.actorUid is string && data.actorUid == request.auth.uid &&
+             data.actorEmail is string && data.actorEmail.size() <= 160 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidModelVersion(data) {
+      return data.versionTag is string && data.versionTag.size() >= 1 && data.versionTag.size() <= 80 &&
+             data.architecture is string && data.architecture.size() >= 1 && data.architecture.size() <= 80 &&
+             data.datasetVersion is string && data.datasetVersion.size() >= 1 && data.datasetVersion.size() <= 120 &&
+             data.status in ['PENDING_REVIEW', 'APPROVED', 'PUBLISHED', 'REJECTED', 'ARCHIVED'] &&
+             data.confidenceThreshold is number && data.confidenceThreshold >= 0.1 && data.confidenceThreshold <= 0.99 &&
+             (!('gcsPath' in data) || (data.gcsPath is string && data.gcsPath.size() <= 400)) &&
+             (!('labelsJson' in data) || (data.labelsJson is string && data.labelsJson.size() <= 20000)) &&
+             (!('inputShape' in data) || (data.inputShape is string && data.inputShape.size() <= 60)) &&
+             (!('outputClasses' in data) || (data.outputClasses is int && data.outputClasses >= 0 && data.outputClasses <= 10000)) &&
+             (!('accuracy' in data) || (data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 1)) &&
+             (!('precision' in data) || (data.precision is number && data.precision >= 0 && data.precision <= 1)) &&
+             (!('recall' in data) || (data.recall is number && data.recall >= 0 && data.recall <= 1)) &&
+             (!('f1Score' in data) || (data.f1Score is number && data.f1Score >= 0 && data.f1Score <= 1)) &&
+             (!('modelSizeBytes' in data) || (data.modelSizeBytes is int && data.modelSizeBytes >= 0)) &&
+             (!('previousPublishedId' in data) || (data.previousPublishedId is string && data.previousPublishedId.size() <= 128)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppSettings(data) {
+      return data.confidenceThreshold is number && data.confidenceThreshold >= 0.1 && data.confidenceThreshold <= 0.99 &&
+             data.activeModelVersion is string && data.activeModelVersion.size() >= 1 && data.activeModelVersion.size() <= 100 &&
+             (!('activeModelId' in data) || (data.activeModelId is string && data.activeModelId.size() <= 128)) &&
+             (!('enabledLanguagesJson' in data) || (data.enabledLanguagesJson is string && data.enabledLanguagesJson.size() <= 1000)) &&
+             (!('defaultLanguage' in data) || isValidLanguage(data.defaultLanguage)) &&
+             (!('defaultNotificationsEnabled' in data) || data.defaultNotificationsEnabled is bool) &&
+             (!('uncertainFallbackMessage' in data) || (data.uncertainFallbackMessage is string && data.uncertainFallbackMessage.size() <= 500)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Admin Marker (Server-managed only; never writable by clients) ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // --- Registered Farmers Collection ---
+    match /farmers/{farmerId} {
+      allow get: if isValidId(farmerId) && (isOwner(farmerId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(farmerId) &&
+                       isOwner(farmerId) &&
+                       incoming().keys().hasAll(['farmerId', 'farmerName', 'phoneNumber', 'countryCode', 'state', 'district', 'preferredLanguage', 'registrationDate', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['farmerId', 'farmerName', 'phoneNumber', 'countryCode', 'state', 'district', 'preferredLanguage', 'registrationDate', 'updatedAt']) &&
+                       isValidFarmerProfile(incoming(), farmerId);
+
+      allow update: if isValidId(farmerId) && (
+                       (
+                         isOwner(farmerId) &&
+                         isValidFarmerProfile(incoming(), farmerId) &&
+                         incoming().farmerId == existing().farmerId &&
+                         incoming().registrationDate == existing().registrationDate &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['farmerName', 'phoneNumber', 'countryCode', 'state', 'district', 'preferredLanguage', 'updatedAt'])
+                       ) || (
+                         isAdmin() &&
+                         incoming().accountStatus in ['active', 'suspended'] &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'updatedAt'])
+                       )
+                     );
+
+      allow delete: if isValidId(farmerId) && isOwner(farmerId);
+    }
+
+    // --- Private Farmer Profiles & Personal Subcollections ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'preferredLanguage', 'notifyIrrigation', 'notifyFertilizer', 'notifyDiseaseAlerts', 'notifyWeather', 'notifyMarket', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'mobile', 'email', 'village', 'state', 'district', 'preferredLanguage', 'photoUrl', 'notifyIrrigation', 'notifyFertilizer', 'notifyDiseaseAlerts', 'notifyWeather', 'notifyMarket', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       isOwner(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'village', 'state', 'district', 'preferredLanguage', 'photoUrl', 'notifyIrrigation', 'notifyFertilizer', 'notifyDiseaseAlerts', 'notifyWeather', 'notifyMarket', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Personal Leaf Disease Analysis History
+      match /disease_scans/{scanId} {
+        allow get: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(scanId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['userId', 'cropName', 'diseaseName', 'confidencePercent', 'healthy', 'uncertain', 'explanation', 'symptoms', 'causes', 'prevention', 'organicRemedies', 'chemicalGuidance', 'recoverySteps', 'language', 'modelSource', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'cropName', 'diseaseName', 'confidencePercent', 'healthy', 'uncertain', 'explanation', 'symptoms', 'causes', 'prevention', 'organicRemedies', 'chemicalGuidance', 'recoverySteps', 'language', 'modelSource', 'createdAt']) &&
+                         isValidDiseaseScan(incoming(), userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
+      }
+
+      // Personal Profit & Expense Calculator Records
+      match /profit_records/{recordId} {
+        allow get: if isValidId(userId) && isValidId(recordId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(recordId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['userId', 'cropName', 'fieldSize', 'areaUnit', 'seedsCost', 'fertilizerCost', 'pesticideCost', 'labourCost', 'irrigationCost', 'transportationCost', 'otherCost', 'expectedProduction', 'expectedPrice', 'totalExpenses', 'expectedRevenue', 'expectedProfit', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'cropName', 'fieldSize', 'areaUnit', 'seedsCost', 'fertilizerCost', 'pesticideCost', 'labourCost', 'irrigationCost', 'transportationCost', 'otherCost', 'expectedProduction', 'expectedPrice', 'totalExpenses', 'expectedRevenue', 'expectedProfit', 'createdAt']) &&
+                         isValidProfitRecord(incoming(), userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(recordId) && isOwner(userId);
+      }
+
+      // Personal Crop Lifecycle Reminders
+      match /reminders/{reminderId} {
+        allow get: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(reminderId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['userId', 'cropName', 'stageTitle', 'activityTitle', 'dueDateIso', 'category', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'cropName', 'stageTitle', 'activityTitle', 'dueDateIso', 'category', 'completed', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidCropReminder(incoming(), userId);
+        allow update: if isValidId(userId) && isValidId(reminderId) &&
+                         isValidCropReminder(incoming(), userId) &&
+                         isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['stageTitle', 'activityTitle', 'dueDateIso', 'category', 'completed', 'notes', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+      }
+
+      // Personal AI Farming Assistant History
+      match /chat_messages/{messageId} {
+        allow get: if isValidId(userId) && isValidId(messageId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(messageId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['userId', 'sender', 'content', 'language', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'sender', 'content', 'language', 'createdAt']) &&
+                         isValidChatMessage(incoming(), userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(messageId) && isOwner(userId);
+      }
+    }
+
+    // --- Public Verified Regional Alerts (Admin Managed) ---
+    match /disease_alerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() && (existing().verified == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.verified == true || isAdmin());
+      allow create: if isValidId(alertId) && isAdmin() &&
+                       incoming().keys().hasAll(['cropName', 'diseaseName', 'locationLabel', 'alertDateIso', 'guidance', 'severity', 'verified', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['cropName', 'diseaseName', 'locationLabel', 'alertDateIso', 'guidance', 'severity', 'verified', 'createdAt', 'updatedAt']) &&
+                       isValidDiseaseAlert(incoming());
+      allow update: if isValidId(alertId) && isValidDiseaseAlert(incoming()) && isAdmin() &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['cropName', 'diseaseName', 'locationLabel', 'alertDateIso', 'guidance', 'severity', 'verified', 'updatedAt']);
+      allow delete: if isValidId(alertId) && isAdmin();
+    }
+
+    // --- Verified Mandi Market Prices (Admin Managed) ---
+    match /market_prices/{priceId} {
+      allow get: if isValidId(priceId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.pricePerUnit > 0;
+      allow create: if isValidId(priceId) && isAdmin() &&
+                       incoming().keys().hasAll(['cropName', 'marketName', 'marketLocation', 'pricePerUnit', 'unit', 'sourceName', 'priceDateIso', 'trend', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['cropName', 'marketName', 'marketLocation', 'pricePerUnit', 'unit', 'sourceName', 'priceDateIso', 'trend', 'createdAt', 'updatedAt']) &&
+                       isValidMarketPrice(incoming());
+      allow update: if isValidId(priceId) && isValidMarketPrice(incoming()) && isAdmin() &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['cropName', 'marketName', 'marketLocation', 'pricePerUnit', 'unit', 'sourceName', 'priceDateIso', 'trend', 'updatedAt']);
+      allow delete: if isValidId(priceId) && isAdmin();
+    }
+
+    // --- Admin-Only Dataset Registry ---
+    match /datasets/{datasetId} {
+      allow get: if isValidId(datasetId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(datasetId) && isAdmin() &&
+                       incoming().uploadedBy == request.auth.uid &&
+                       incoming().keys().hasAll(['datasetId', 'filename', 'versionTag', 'status', 'totalImages', 'corruptedCount', 'duplicateCount', 'unsupportedCount', 'classCount', 'classCountsJson', 'fileSizeBytes', 'uploadedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['datasetId', 'filename', 'versionTag', 'gcsPath', 'status', 'totalImages', 'corruptedCount', 'duplicateCount', 'unsupportedCount', 'classCount', 'classCountsJson', 'fileSizeBytes', 'uploadedBy', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidDatasetRecord(incoming());
+      allow update: if isValidId(datasetId) && isAdmin() &&
+                       isValidDatasetRecord(incoming()) &&
+                       incoming().datasetId == existing().datasetId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['versionTag', 'gcsPath', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(datasetId) && isAdmin();
+    }
+
+    // --- Crop & Disease Catalog (Farmers read enabled entries; Admins manage CRUD) ---
+    match /crop_catalog/{entryId} {
+      allow get: if isValidId(entryId) && (isAdmin() || (isSignedIn() && existing().enabled == true));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.enabled == true);
+      allow create: if isValidId(entryId) && isAdmin() &&
+                       incoming().updatedBy == request.auth.uid &&
+                       incoming().keys().hasAll(['cropName', 'diseaseName', 'explanationEn', 'explanationTe', 'organicRemedies', 'chemicalGuidance', 'recommendations', 'enabled', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['cropName', 'diseaseName', 'explanationEn', 'explanationTe', 'organicRemedies', 'chemicalGuidance', 'recommendations', 'enabled', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       isValidCropCatalogEntry(incoming());
+      allow update: if isValidId(entryId) && isAdmin() &&
+                       incoming().updatedBy == request.auth.uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidCropCatalogEntry(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['cropName', 'diseaseName', 'explanationEn', 'explanationTe', 'organicRemedies', 'chemicalGuidance', 'recommendations', 'enabled', 'updatedBy', 'updatedAt']);
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    // --- Immutable Admin Activity Audit Logs ---
+    match /admin_activity_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() &&
+                       incoming().keys().hasAll(['action', 'targetType', 'targetId', 'summary', 'actorUid', 'actorEmail', 'createdAt']) &&
+                       incoming().keys().hasOnly(['action', 'targetType', 'targetId', 'summary', 'actorUid', 'actorEmail', 'createdAt']) &&
+                       isValidAdminActivityLog(incoming());
+      allow update, delete: if false;
+    }
+
+    // --- Admin-Only Cloud ML Training Jobs ---
+    match /training_jobs/{jobId} {
+      allow get: if isValidId(jobId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(jobId) && isAdmin() &&
+                       incoming().keys().hasAll(['datasetName', 'architecture', 'epochs', 'batchSize', 'imageSize', 'learningRate', 'validationSplit', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['datasetName', 'datasetId', 'architecture', 'epochs', 'batchSize', 'imageSize', 'learningRate', 'validationSplit', 'status', 'notes', 'accuracy', 'precision', 'recall', 'f1Score', 'trainLoss', 'valLoss', 'confusionMatrixJson', 'modelVersionTag', 'createdBy', 'createdAt', 'updatedAt']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().status == 'QUEUED' &&
+                       isValidTrainingJob(incoming());
+      allow update: if isValidId(jobId) && isValidTrainingJob(incoming()) && isAdmin() &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'accuracy', 'precision', 'recall', 'f1Score', 'trainLoss', 'valLoss', 'confusionMatrixJson', 'modelVersionTag', 'updatedAt']);
+      allow delete: if isValidId(jobId) && isAdmin();
+
+      match /logs/{logId} {
+        allow get, list: if isValidId(jobId) && isAdmin();
+        allow create: if isValidId(jobId) && isAdmin();
+        allow update, delete: if false;
+      }
+    }
+
+    // --- Model Versions Registry ---
+    match /models/{modelId} {
+      allow get: if isValidId(modelId) && isSignedIn() && (existing().status == 'PUBLISHED' || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || isAdmin());
+      allow create: if isValidId(modelId) && isAdmin() &&
+                       incoming().keys().hasAll(['versionTag', 'architecture', 'datasetVersion', 'status', 'confidenceThreshold', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['versionTag', 'architecture', 'datasetVersion', 'status', 'confidenceThreshold', 'gcsPath', 'labelsJson', 'inputShape', 'outputClasses', 'accuracy', 'precision', 'recall', 'f1Score', 'modelSizeBytes', 'previousPublishedId', 'notes', 'createdAt', 'updatedAt']) &&
+                       isValidModelVersion(incoming());
+      allow update: if isValidId(modelId) && isValidModelVersion(incoming()) && isAdmin() &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confidenceThreshold', 'previousPublishedId', 'notes', 'updatedAt']);
+      allow delete: if isValidId(modelId) && isAdmin();
+    }
+
+    // --- Global Application Settings ---
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) && isValidAppSettings(incoming()) && isAdmin() &&
+                               incoming().keys().hasAll(['confidenceThreshold', 'activeModelVersion', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['confidenceThreshold', 'activeModelVersion', 'activeModelId', 'enabledLanguagesJson', 'defaultLanguage', 'defaultNotificationsEnabled', 'uncertainFallbackMessage', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}

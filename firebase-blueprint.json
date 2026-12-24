@@ -1,0 +1,297 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Server-managed administrator role marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Verified administrator email." },
+        "grantedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when granted." }
+      },
+      "required": ["email", "grantedAt"]
+    },
+    "FarmerProfile": {
+      "title": "FarmerProfile",
+      "description": "Simplified farmer registration profile storing unverified contact details, Indian state/district, and preferred language.",
+      "type": "object",
+      "properties": {
+        "farmerId": { "type": "string", "description": "Unique farmer document ID matching authenticated UID." },
+        "farmerName": { "type": "string", "description": "Full name entered by the farmer." },
+        "phoneNumber": { "type": "string", "description": "Unverified contact phone number including country code." },
+        "countryCode": { "type": "string", "description": "Country dialing code, default +91." },
+        "state": { "type": "string", "description": "Selected Indian State or Union Territory." },
+        "district": { "type": "string", "description": "Selected district belonging to the chosen state." },
+        "preferredLanguage": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn", "ml", "mr", "bn", "gu", "pa", "or", "ur"] },
+        "registrationDate": { "type": "string", "format": "date-time", "description": "Server timestamp of initial registration." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last profile update." }
+      },
+      "required": ["farmerId", "farmerName", "phoneNumber", "countryCode", "state", "district", "preferredLanguage", "registrationDate", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Farmer profile and notification preferences isolated per Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "fullName": { "type": "string", "description": "Farmer full name." },
+        "mobile": { "type": "string", "description": "Optional mobile number." },
+        "email": { "type": "string", "description": "Verified account email." },
+        "village": { "type": "string", "description": "Village or town location label." },
+        "state": { "type": "string", "description": "Optional state name." },
+        "district": { "type": "string", "description": "Optional district name." },
+        "preferredLanguage": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn", "ml", "mr", "bn", "gu", "pa", "or", "ur"], "description": "UI language preference." },
+        "photoUrl": { "type": "string", "description": "Optional Google profile photo URL." },
+        "notifyIrrigation": { "type": "boolean" },
+        "notifyFertilizer": { "type": "boolean" },
+        "notifyDiseaseAlerts": { "type": "boolean" },
+        "notifyWeather": { "type": "boolean" },
+        "notifyMarket": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "fullName", "preferredLanguage", "notifyIrrigation", "notifyFertilizer", "notifyDiseaseAlerts", "notifyWeather", "notifyMarket", "createdAt", "updatedAt"]
+    },
+    "DiseaseScan": {
+      "title": "DiseaseScan",
+      "description": "Saved AI leaf disease analysis history entry belonging to a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cropName": { "type": "string" },
+        "diseaseName": { "type": "string" },
+        "confidencePercent": { "type": "number", "description": "Estimated likelihood 0-100." },
+        "healthy": { "type": "boolean" },
+        "uncertain": { "type": "boolean" },
+        "explanation": { "type": "string" },
+        "symptoms": { "type": "string" },
+        "causes": { "type": "string" },
+        "prevention": { "type": "string" },
+        "organicRemedies": { "type": "string" },
+        "chemicalGuidance": { "type": "string" },
+        "recoverySteps": { "type": "string" },
+        "language": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn", "ml", "mr", "bn", "gu", "pa", "or", "ur"] },
+        "modelSource": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cropName", "diseaseName", "confidencePercent", "healthy", "uncertain", "explanation", "symptoms", "causes", "prevention", "organicRemedies", "chemicalGuidance", "recoverySteps", "language", "modelSource", "createdAt"]
+    },
+    "ProfitRecord": {
+      "title": "ProfitRecord",
+      "description": "User-entered farm profit and expense calculation record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cropName": { "type": "string" },
+        "fieldSize": { "type": "number" },
+        "areaUnit": { "type": "string", "enum": ["acres", "hectares", "cents"] },
+        "seedsCost": { "type": "number" },
+        "fertilizerCost": { "type": "number" },
+        "pesticideCost": { "type": "number" },
+        "labourCost": { "type": "number" },
+        "irrigationCost": { "type": "number" },
+        "transportationCost": { "type": "number" },
+        "otherCost": { "type": "number" },
+        "expectedProduction": { "type": "number" },
+        "expectedPrice": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "expectedRevenue": { "type": "number" },
+        "expectedProfit": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cropName", "fieldSize", "areaUnit", "seedsCost", "fertilizerCost", "pesticideCost", "labourCost", "irrigationCost", "transportationCost", "otherCost", "expectedProduction", "expectedPrice", "totalExpenses", "expectedRevenue", "expectedProfit", "createdAt"]
+    },
+    "CropReminder": {
+      "title": "CropReminder",
+      "description": "Personal crop lifecycle activity reminder.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "cropName": { "type": "string" },
+        "stageTitle": { "type": "string" },
+        "activityTitle": { "type": "string" },
+        "dueDateIso": { "type": "string" },
+        "category": { "type": "string", "enum": ["irrigation", "fertilizer", "disease", "harvest", "general"] },
+        "completed": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "cropName", "stageTitle", "activityTitle", "dueDateIso", "category", "completed", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Conversation message with the ManaForm Gemini farming assistant.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sender": { "type": "string", "enum": ["user", "model"] },
+        "content": { "type": "string" },
+        "language": { "type": "string", "enum": ["en", "te", "hi", "ta", "kn", "ml", "mr", "bn", "gu", "pa", "or", "ur"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sender", "content", "language", "createdAt"]
+    },
+    "DiseaseAlert": {
+      "title": "DiseaseAlert",
+      "description": "Verified regional disease alert curated by administrators (never exposes personal user coordinates).",
+      "type": "object",
+      "properties": {
+        "cropName": { "type": "string" },
+        "diseaseName": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "alertDateIso": { "type": "string" },
+        "guidance": { "type": "string" },
+        "severity": { "type": "string", "enum": ["low", "moderate", "high"] },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cropName", "diseaseName", "locationLabel", "alertDateIso", "guidance", "severity", "verified", "createdAt", "updatedAt"]
+    },
+    "MarketPrice": {
+      "title": "MarketPrice",
+      "description": "Verified mandi market price entry with explicit source and date.",
+      "type": "object",
+      "properties": {
+        "cropName": { "type": "string" },
+        "marketName": { "type": "string" },
+        "marketLocation": { "type": "string" },
+        "pricePerUnit": { "type": "number" },
+        "unit": { "type": "string" },
+        "sourceName": { "type": "string" },
+        "priceDateIso": { "type": "string" },
+        "trend": { "type": "string", "enum": ["up", "stable", "down"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cropName", "marketName", "marketLocation", "pricePerUnit", "unit", "sourceName", "priceDateIso", "trend", "createdAt", "updatedAt"]
+    },
+    "TrainingJob": {
+      "title": "TrainingJob",
+      "description": "Admin-initiated cloud training job metadata executed by FastAPI + Google Cloud Run Jobs.",
+      "type": "object",
+      "properties": {
+        "datasetName": { "type": "string" },
+        "architecture": { "type": "string", "enum": ["MobileNetV3Large", "MobileNetV3Small", "EfficientNetB0"] },
+        "epochs": { "type": "integer" },
+        "batchSize": { "type": "integer" },
+        "imageSize": { "type": "integer" },
+        "learningRate": { "type": "number" },
+        "validationSplit": { "type": "number" },
+        "status": { "type": "string", "enum": ["QUEUED", "VALIDATING", "PREPARING", "TRAINING", "EVALUATING", "EXPORTING", "UPLOADING", "COMPLETED", "FAILED", "CANCELLED"] },
+        "notes": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["datasetName", "architecture", "epochs", "batchSize", "imageSize", "learningRate", "validationSplit", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ModelVersion": {
+      "title": "ModelVersion",
+      "description": "Registered TFLite/LiteRT model metadata and approval status.",
+      "type": "object",
+      "properties": {
+        "versionTag": { "type": "string" },
+        "architecture": { "type": "string" },
+        "datasetVersion": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "PUBLISHED", "REJECTED", "ARCHIVED"] },
+        "confidenceThreshold": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionTag", "architecture", "datasetVersion", "status", "confidenceThreshold", "createdAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global application settings managed by verified administrators.",
+      "type": "object",
+      "properties": {
+        "confidenceThreshold": { "type": "number" },
+        "activeModelVersion": { "type": "string" },
+        "activeModelId": { "type": "string" },
+        "enabledLanguagesJson": { "type": "string" },
+        "defaultLanguage": { "type": "string" },
+        "defaultNotificationsEnabled": { "type": "boolean" },
+        "uncertainFallbackMessage": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["confidenceThreshold", "activeModelVersion", "updatedAt"]
+    },
+    "DatasetRecord": {
+      "title": "DatasetRecord",
+      "description": "Validated crop leaf dataset ZIP metadata managed by administrators.",
+      "type": "object",
+      "properties": {
+        "datasetId": { "type": "string" },
+        "filename": { "type": "string" },
+        "versionTag": { "type": "string" },
+        "gcsPath": { "type": "string" },
+        "status": { "type": "string", "enum": ["VALIDATED_LOCAL", "UPLOADING", "UPLOADED", "PROCESSING", "READY", "REJECTED"] },
+        "totalImages": { "type": "integer" },
+        "corruptedCount": { "type": "integer" },
+        "duplicateCount": { "type": "integer" },
+        "unsupportedCount": { "type": "integer" },
+        "classCount": { "type": "integer" },
+        "classCountsJson": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "uploadedBy": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["datasetId", "filename", "versionTag", "status", "totalImages", "corruptedCount", "duplicateCount", "unsupportedCount", "classCount", "classCountsJson", "fileSizeBytes", "uploadedBy", "createdAt", "updatedAt"]
+    },
+    "CropCatalogEntry": {
+      "title": "CropCatalogEntry",
+      "description": "Admin-managed crop and disease reference entry with English and Telugu explanations.",
+      "type": "object",
+      "properties": {
+        "cropName": { "type": "string" },
+        "diseaseName": { "type": "string" },
+        "explanationEn": { "type": "string" },
+        "explanationTe": { "type": "string" },
+        "organicRemedies": { "type": "string" },
+        "chemicalGuidance": { "type": "string" },
+        "recommendations": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cropName", "diseaseName", "explanationEn", "explanationTe", "organicRemedies", "chemicalGuidance", "recommendations", "enabled", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "AdminActivityLog": {
+      "title": "AdminActivityLog",
+      "description": "Immutable audit log of administrator actions.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "targetType", "targetId", "summary", "actorUid", "actorEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": { "schema": "AdminMarker", "description": "Server-managed admin access markers." },
+    "/farmers/{farmerId}": { "schema": "FarmerProfile", "description": "Registered farmer profile records." },
+    "/users/{userId}": { "schema": "UserProfile", "description": "Private farmer profile and preferences." },
+    "/users/{userId}/disease_scans/{scanId}": { "schema": "DiseaseScan", "description": "Farmer's leaf disease analysis history." },
+    "/users/{userId}/profit_records/{recordId}": { "schema": "ProfitRecord", "description": "Farmer's saved profit/expense calculations." },
+    "/users/{userId}/reminders/{reminderId}": { "schema": "CropReminder", "description": "Farmer's crop lifecycle reminders." },
+    "/users/{userId}/chat_messages/{messageId}": { "schema": "ChatMessage", "description": "Farmer's AI farming assistant history." },
+    "/disease_alerts/{alertId}": { "schema": "DiseaseAlert", "description": "Verified regional disease alerts." },
+    "/market_prices/{priceId}": { "schema": "MarketPrice", "description": "Verified mandi market prices with source and date." },
+    "/datasets/{datasetId}": { "schema": "DatasetRecord", "description": "Admin-only validated dataset ZIP metadata." },
+    "/crop_catalog/{entryId}": { "schema": "CropCatalogEntry", "description": "Crop/disease catalog managed by admins." },
+    "/admin_activity_logs/{logId}": { "schema": "AdminActivityLog", "description": "Immutable admin audit log." },
+    "/training_jobs/{jobId}": { "schema": "TrainingJob", "description": "Admin-only cloud ML training jobs." },
+    "/models/{modelId}": { "schema": "ModelVersion", "description": "Model versions; published readable by users, managed by admins." },
+    "/app_settings/{settingId}": { "schema": "AppSettings", "description": "Global app configuration managed by admins." }
+  }
+}

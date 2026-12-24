@@ -1,0 +1,6 @@
+{
+  "name": "ManaForm",
+  "description": "Smart field intelligence and crop monitoring app with leaf disease analysis, weather insights, irrigation and fertilizer calculators, crop calendar, profit tracking, and Gemini farming assistant in English and Telugu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
